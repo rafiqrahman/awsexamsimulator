@@ -144,34 +144,43 @@ function pickFromDomainPool(
     hard: targetHard,
   };
 
-  let progress = true;
-  while (selected.length < targetCount && progress) {
-    progress = false;
-    for (const taskKey of taskKeys) {
-      if (selected.length >= targetCount) break;
-      const bucket = taskBuckets.get(taskKey);
-      if (!bucket || bucket.length === 0) continue;
+  const pickRoundRobin = (restrictToUnseen: boolean) => {
+    let progress = true;
+    while (selected.length < targetCount && progress) {
+      progress = false;
+      for (const taskKey of taskKeys) {
+        if (selected.length >= targetCount) break;
+        const bucket = taskBuckets.get(taskKey);
+        if (!bucket || bucket.length === 0) continue;
 
-      // Prefer an item whose difficulty still has remaining budget, among minimum exposure in bucket.
-      const minExposure = bucket[0]!.exposureCount;
-      let chosenIdx = bucket.findIndex(
-        (c) => c.exposureCount === minExposure && diffRemaining[c.difficulty] > 0
-      );
-      if (chosenIdx === -1) {
-        chosenIdx = 0;
-      }
+        const minExposure = bucket[0]!.exposureCount;
+        if (restrictToUnseen && minExposure > 0) continue;
 
-      const [chosen] = bucket.splice(chosenIdx, 1);
-      if (chosen && !selectedIds.has(chosen.questionId)) {
-        selected.push(chosen);
-        selectedIds.add(chosen.questionId);
-        if (diffRemaining[chosen.difficulty] > 0) {
-          diffRemaining[chosen.difficulty] -= 1;
+        // Prefer an item whose difficulty still has remaining budget, among minimum exposure in bucket.
+        let chosenIdx = bucket.findIndex(
+          (c) => c.exposureCount === minExposure && diffRemaining[c.difficulty] > 0
+        );
+        if (chosenIdx === -1) {
+          chosenIdx = 0;
         }
-        progress = true;
+
+        const [chosen] = bucket.splice(chosenIdx, 1);
+        if (chosen && !selectedIds.has(chosen.questionId)) {
+          selected.push(chosen);
+          selectedIds.add(chosen.questionId);
+          if (diffRemaining[chosen.difficulty] > 0) {
+            diffRemaining[chosen.difficulty] -= 1;
+          }
+          progress = true;
+        }
       }
     }
-  }
+  };
+
+  // Pass 1: exhaust completely unseen items (never seen in exams OR study mode) first.
+  pickRoundRobin(true);
+  // Pass 2: if unseen items are insufficient, fill remaining slots by lowest exposure.
+  pickRoundRobin(false);
 
   return selected;
 }

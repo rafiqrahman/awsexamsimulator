@@ -230,4 +230,42 @@ describe("Exam Engine Integration (SQLite + Transactions + Secrecy)", () => {
     expect(result.timeUsedSeconds).toBe(30 * 60);
     expect(result.timeRemainingSeconds).toBe(0);
   });
+
+  it("deprioritizes questions already attempted in Study Mode so mock exams prefer 100% unseen items", async () => {
+    // Pick 4 D1 fixture versions and record StudyAttempt rows on them
+    const d1Versions = await db.questionVersion.findMany({
+      where: { isTestFixture: true, status: "APPROVED", domainId: "D1" },
+      take: 4,
+      select: { id: true },
+    });
+    expect(d1Versions).toHaveLength(4);
+
+    for (const v of d1Versions) {
+      await db.studyAttempt.create({
+        data: {
+          questionVersionId: v.id,
+          selectedOptionIdsJson: JSON.stringify(["opt-1"]),
+          isCorrect: true,
+          timeSpentSeconds: 20,
+        },
+      });
+    }
+
+    const studiedIds = new Set(d1Versions.map((v) => v.id));
+
+    // Assemble a 15-question practice exam (needs 5 D1 items out of 22 total D1 fixtures,
+    // so 18 unseen D1 fixtures exist — NONE of the 4 studied D1 items should be picked!)
+    const session = await createExamSession(db, {
+      mode: "practice_15",
+      seed: "unseen-over-studied-seed",
+      useTestFixtures: true,
+    });
+
+    const sessionItems = await db.examSessionItem.findMany({
+      where: { sessionId: session.id },
+      select: { questionVersionId: true },
+    });
+    const pickedStudied = sessionItems.filter((i) => studiedIds.has(i.questionVersionId));
+    expect(pickedStudied).toHaveLength(0);
+  });
 });

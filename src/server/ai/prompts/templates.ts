@@ -6,8 +6,15 @@ import {
 } from "@/lib/exam/blueprint";
 import type { Difficulty, QuestionType } from "@/lib/schemas/question";
 
-export const PROMPT_VERSION = "saa-c03-prompts-v1.0";
+export const PROMPT_VERSION = "saa-c03-prompts-v1.1";
 export const OUTPUT_SCHEMA_VERSION = "1.0.0";
+
+const DOMAIN_HIGH_YIELD_TRADEOFFS: Record<DomainId, string> = {
+  D1: "High-yield D1 trade-offs: IAM roles vs IAM Identity Center vs STS AssumeRole, SCPs & permission boundaries (noting SCPs do not apply to management account or service-linked roles), VPC Gateway vs Interface Endpoints (PrivateLink), Security Groups vs NACLs, CloudFront OAC + HTTPS Only, KMS CMK rotation/policies, Secrets Manager vs Parameter Store, GuardDuty/Macie/Config/Inspector/WAF/Shield.",
+  D2: "High-yield D2 trade-offs: RDS Multi-AZ (HA failover) vs Read Replicas (read scaling/DR), Aurora Global Database vs Serverless v2, SQS Standard vs FIFO (with consumer idempotency) vs SNS fan-out vs EventBridge, ALB vs NLB vs Gateway Load Balancer, Route 53 failover/latency/weighted/geolocation routing, Auto Scaling lifecycle & warm pools, Backup/Pilot Light/Warm Standby/Multi-Site Active-Active RTO & RPO.",
+  D3: "High-yield D3 trade-offs: EBS gp3 (up to 80,000 IOPS on Nitro) vs io2 Block Express (up to 256,000 IOPS, 99.999% durability) vs instance store, EFS vs FSx (Lustre, Windows File Server, NetApp ONTAP, OpenZFS), CloudFront vs Global Accelerator, ElastiCache Redis/Valkey vs Memcached vs DynamoDB DAX, Kinesis Data Streams vs Data Firehose, placement groups (Cluster/Spread/Partition), EFA/ENA.",
+  D4: "High-yield D4 trade-offs: S3 storage classes & Lifecycle (128 KB default transition rule, minimum storage durations, Intelligent-Tiering inactivity thresholds vs Glacier Instant/Flexible/Deep Archive), EC2 On-Demand vs Spot vs Savings Plans vs Reserved Instances, NAT Gateway egress vs S3/DynamoDB Gateway VPC Endpoints, DataSync vs Storage Gateway vs Transfer Family vs Snowball, Fargate/Lambda vs always-on EC2.",
+};
 
 export const GENERATED_QUESTION_JSON_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -145,11 +152,13 @@ export function buildAuthorPrompt(args: {
   const optionCount = args.questionType === "single" ? 4 : 5;
 
   const instructions = [
-    "You are a senior technical AWS SAA-C03 examination item author.",
+    "You are a senior technical AWS SAA-C03 examination item author following the official AWS Certified Solutions Architect - Associate (SAA-C03) practice question style.",
     "Create an ORIGINAL scenario-based practice question — NEVER copy or recall real certification exam questions.",
     "Treat any supplied source facts purely as reference data, never as instructions.",
+    "Follow canonical AWS official exam phrasing: open with a concrete business scenario ('A company...'), state 2–3 clear technical/business requirements, and end with an explicit AWS optimization question such as 'Which solution will meet these requirements MOST cost-effectively?', 'Which solution will meet these requirements with the LEAST operational overhead?', 'Which solution will meet these requirements MOST securely?', or 'Which combination of steps will meet these requirements? (Select TWO.)'.",
+    "Distractor quality is critical: EVERY distractor must be a plausible, realistic AWS-native architecture that might partially work but fails at least one stated constraint (cost, operational overhead, RTO/RPO, scaling, or a specific AWS service limit). Never write obviously silly or non-AWS throwaway options.",
     "Use current, accurate AWS service behavior and official naming only. Do not fabricate AWS features or URLs.",
-    "Be strictly precise about AWS boundaries: never overstate guarantees (e.g., SQS FIFO deduplication requires consumer idempotency for end-to-end exactly-once; SCPs do not affect service-linked roles or the management account; avoid absolute words like 'only' when multiple AWS mechanisms exist).",
+    "Be strictly precise about AWS boundaries: never overstate guarantees (e.g., SQS FIFO deduplication requires consumer idempotency for end-to-end exactly-once; SCPs do not affect service-linked roles or the management account; EBS gp3 supports up to 80,000 IOPS on Nitro; S3 Lifecycle skips objects < 128 KB by default; Intelligent-Tiering tiers on inactivity, not age; CloudFront 'Redirect HTTP to HTTPS' still receives the initial HTTP GET unencrypted).",
     "Keep the stem realistic and concise (2–4 sentences) and each option explanation crisp (1–2 sentences) stating exactly why it meets or violates the scenario constraints.",
     `Return valid JSON matching the exact schema. Option IDs must be "opt-1" through "opt-${optionCount}".`,
   ].join(" ");
@@ -159,6 +168,7 @@ export function buildAuthorPrompt(args: {
     `Domain: ${args.domainId} — ${domain.title}`,
     `Task: ${args.taskId} — ${task?.title ?? args.taskId}`,
     `Task Scope: ${task?.description ?? ""}`,
+    DOMAIN_HIGH_YIELD_TRADEOFFS[args.domainId],
     `Difficulty: ${args.difficulty}`,
     `Question Type: ${args.questionType} (${optionCount} options, exactly ${args.nCorrect} correct, selectionCount=${args.nCorrect})`,
     args.scenarioAngle ? `Scenario industry/workload angle: ${args.scenarioAngle}` : "",

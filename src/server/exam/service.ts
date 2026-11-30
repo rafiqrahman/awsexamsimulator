@@ -154,7 +154,7 @@ export async function createExamSession(
     },
     include: {
       _count: {
-        select: { examItems: true },
+        select: { examItems: true, studyAttempts: true },
       },
     },
     orderBy: [{ questionId: "asc" }, { version: "desc" }],
@@ -183,7 +183,7 @@ export async function createExamSession(
       status: row.status as QuestionStatus,
       isTestFixture: row.isTestFixture,
       allowOptionShuffle: row.allowOptionShuffle,
-      exposureCount: row._count.examItems,
+      exposureCount: row._count.examItems + row._count.studyAttempts,
     })
   );
 
