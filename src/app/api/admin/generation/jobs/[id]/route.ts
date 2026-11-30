@@ -24,7 +24,7 @@ export async function GET(
 }
 
 /**
- * Resumes pending items on an interrupted or partial durable job.
+ * Resumes pending items on an interrupted, paused, or partial durable job.
  */
 export async function POST(
   request: Request,
@@ -34,8 +34,33 @@ export async function POST(
     assertSameOrigin(request);
     const { masterKey } = requireAdminUnlocked(request);
     const { id } = await context.params;
-    const updated = await processGenerationJob(prisma, id, masterKey);
-    return NextResponse.json(updated, { headers: { "Cache-Control": "no-store" } });
+    let runSync = false;
+    try {
+      const body = await request.json();
+      runSync = body?.runSync === true;
+    } catch {
+      // Optional empty body
+    }
+
+    if (runSync) {
+      const updated = await processGenerationJob(prisma, id, masterKey);
+      return NextResponse.json(updated, { headers: { "Cache-Control": "no-store" } });
+    }
+
+    const detail = await getGenerationJobDetail(prisma, id);
+    const keyCopy = Buffer.from(masterKey);
+    void processGenerationJob(prisma, id, keyCopy)
+      .catch(() => {
+        // Error is already persisted on the job row by processGenerationJob
+      })
+      .finally(() => {
+        keyCopy.fill(0);
+      });
+
+    return NextResponse.json(detail, {
+      status: 202,
+      headers: { "Cache-Control": "no-store" },
+    });
   } catch (err) {
     return handleRouteError(err);
   }

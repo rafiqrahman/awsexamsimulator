@@ -67,6 +67,8 @@ export function StudyClient({
 
   async function loadSet(nextDomain = domainId, nextFilter = filter) {
     setLoading(true);
+    setSelectedIds([]);
+    setFeedback(null);
     try {
       const res = await fetch("/api/study/sessions", {
         method: "POST",

@@ -4,10 +4,14 @@ import { execSync } from "node:child_process";
 import { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
+  aiFixHumanReviewQueue,
   cancelGenerationJob,
+  clearGenerationJobs,
   enqueueGenerationJob,
   getGenerationJobDetail,
+  listGenerationJobs,
   processGenerationJob,
+  reconcileStaleGenerationJobs,
 } from "@/server/jobs/generation-worker";
 import { setCustomProviderFactory } from "@/server/ai/registry";
 import {
@@ -193,16 +197,18 @@ describe("M4 Durable Generation Queue, Blind Cross-Provider Review & Reference S
       difficulty: "medium",
       multiResponseRatio: 0,
       enableIndependentReview: true,
+      autoApproveChecked: false,
     });
 
     const finished = await processGenerationJob(db, queued.id, masterKey);
-    expect(finished.status).toBe("COMPLETED");
-    expect(finished.validCount).toBe(1);
-    expect(finished.checkedCount).toBe(1);
+    expect(finished).not.toBeNull();
+    expect(finished!.status).toBe("COMPLETED");
+    expect(finished!.validCount).toBe(1);
+    expect(finished!.checkedCount).toBe(1);
     expect(sawAuthorKeyInBlindStage).toBe(false);
 
-    // Draft MUST be TECHNICALLY_CHECKED — NEVER auto-APPROVED!
-    const qId = finished.items[0]!.draftQuestionId!;
+    // Draft MUST be TECHNICALLY_CHECKED when autoApproveChecked is false
+    const qId = finished!.items[0]!.draftQuestionId!;
     const q = await db.question.findUniqueOrThrow({
       where: { id: qId },
       include: { versions: { include: { reviews: true } } },
@@ -286,11 +292,12 @@ describe("M4 Durable Generation Queue, Blind Cross-Provider Review & Reference S
 
     const finished = await processGenerationJob(db, job.id, masterKey);
     expect(genCalls).toBe(2); // initial malformed + repair succeeded!
-    expect(finished.validCount).toBe(1);
-    expect(finished.checkedCount).toBe(0); // conflict prevented TECHNICALLY_CHECKED!
+    expect(finished).not.toBeNull();
+    expect(finished!.validCount).toBe(1);
+    expect(finished!.checkedCount).toBe(0); // conflict prevented TECHNICALLY_CHECKED!
 
     const q = await db.question.findUniqueOrThrow({
-      where: { id: finished.items[0]!.draftQuestionId! },
+      where: { id: finished!.items[0]!.draftQuestionId! },
       include: { versions: { include: { reviews: true } } },
     });
     expect(q.versions[0]!.status).toBe("HUMAN_REVIEW");
@@ -371,6 +378,7 @@ describe("M4 Durable Generation Queue, Blind Cross-Provider Review & Reference S
       },
     }));
 
+    // autoApproveChecked defaults to true when omitted!
     const autoJob = await enqueueGenerationJob(db, {
       idempotencyKey: "m4-auto-approve-checked-1",
       count: 1,
@@ -379,12 +387,12 @@ describe("M4 Durable Generation Queue, Blind Cross-Provider Review & Reference S
       difficulty: "medium",
       multiResponseRatio: 0,
       enableIndependentReview: true,
-      autoApproveChecked: true,
     });
 
     const autoDone = await processGenerationJob(db, autoJob.id, masterKey);
+    expect(autoDone).not.toBeNull();
     const autoQ = await db.question.findUniqueOrThrow({
-      where: { id: autoDone.items[0]!.draftQuestionId! },
+      where: { id: autoDone!.items[0]!.draftQuestionId! },
       include: { versions: true },
     });
     expect(autoQ.versions[0]!.status).toBe("APPROVED");
@@ -444,10 +452,255 @@ describe("M4 Durable Generation Queue, Blind Cross-Provider Review & Reference S
       autoApproveChecked: true,
     });
     const conflictDone = await processGenerationJob(db, conflictJob.id, masterKey);
+    expect(conflictDone).not.toBeNull();
     const conflictQ = await db.question.findUniqueOrThrow({
-      where: { id: conflictDone.items[0]!.draftQuestionId! },
+      where: { id: conflictDone!.items[0]!.draftQuestionId! },
       include: { versions: true },
     });
     expect(conflictQ.versions[0]!.status).toBe("HUMAN_REVIEW");
+  });
+
+  it("reconciles orphaned RUNNING jobs with expired leases, cancels stalled jobs, and clears queue while keeping questions", async () => {
+    const stalledJob = await enqueueGenerationJob(db, {
+      idempotencyKey: "m4-stalled-orphan-job",
+      count: 2,
+      domainId: "D1",
+      difficulty: "easy",
+      multiResponseRatio: 0,
+      enableIndependentReview: false,
+    });
+
+    // Simulate a server restart leaving a RUNNING job with an expired lease
+    await db.generationJob.update({
+      where: { id: stalledJob.id },
+      data: {
+        status: "RUNNING",
+        leaseUntil: new Date(Date.now() - 60_000),
+      },
+    });
+
+    const reconciledCount = await reconcileStaleGenerationJobs(db);
+    expect(reconciledCount).toBe(1);
+
+    const afterReconcile = await getGenerationJobDetail(db, stalledJob.id);
+    expect(afterReconcile.status).toBe("PAUSED");
+    expect(afterReconcile.pendingCount).toBe(2);
+    expect(afterReconcile.errorMessage).toContain("Worker interrupted");
+
+    // Cancelling a paused/stalled job immediately transitions it to CANCELLED
+    const cancelled = await cancelGenerationJob(db, stalledJob.id);
+    expect(cancelled.status).toBe("CANCELLED");
+    expect(cancelled.items.every((i) => i.status === "CANCELLED")).toBe(true);
+
+    // Clearing the queue deletes all GenerationJob records while preserving generated questions
+    const questionsBefore = await db.question.count();
+    expect(questionsBefore).toBeGreaterThan(0);
+
+    const cleared = await clearGenerationJobs(db);
+    expect(cleared.deletedCount).toBeGreaterThan(0);
+
+    const remainingJobs = await listGenerationJobs(db);
+    expect(remainingJobs).toHaveLength(0);
+
+    const questionsAfter = await db.question.count();
+    expect(questionsAfter).toBe(questionsBefore);
+  });
+
+  it("processes multi-item batches concurrently with bounded parallelism and passes reasoningEffort to generator", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const seenEfforts: Array<string | undefined> = [];
+    let draftCounter = 0;
+
+    setCustomProviderFactory((provider: ProviderId): LlmProvider => ({
+      id: provider,
+      async testCredential() {
+        return { ok: true, message: "ok" };
+      },
+      async listModels() {
+        return [];
+      },
+      async testModel() {
+        return { ok: true, details: "ok" };
+      },
+      async generateStructured<T>(args: {
+        schemaName: string;
+        input: string;
+        reasoningEffort?: "low" | "medium" | "high";
+      }) {
+        if (args.schemaName === "saa_c03_draft_question") {
+          seenEfforts.push(args.reasoningEffort);
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          await new Promise((r) => setTimeout(r, 60));
+          inFlight -= 1;
+          const idx = ++draftCounter;
+          const base = buildValidDraft("D1", "1.1");
+          return {
+            data: {
+              ...base,
+              stem: `Parallel batch scenario #${idx}: ${base.stem}`,
+            } as unknown as T,
+            usage: { inputTokens: 100, outputTokens: 80 },
+          };
+        }
+        if (args.schemaName === "independent_review_blind") {
+          return {
+            data: {
+              proposedCorrectOptionIds: ["opt-1"],
+              confidence: "high",
+              reasoningSummary: "Agreed.",
+              ambiguityRisk: "low",
+            } as unknown as T,
+            usage: { inputTokens: 80, outputTokens: 25 },
+          };
+        }
+        return {
+          data: {
+            agreement: true,
+            criticalErrors: [],
+            sourceConcerns: [],
+            ambiguityRisk: "low",
+            recommendation: "technically_checked",
+            notes: "Verified.",
+          } as unknown as T,
+          usage: { inputTokens: 90, outputTokens: 30 },
+        };
+      },
+    }));
+
+    const parallelJob = await enqueueGenerationJob(db, {
+      idempotencyKey: "m4-parallel-batch-4",
+      count: 4,
+      domainId: "ALL",
+      difficulty: "mixed",
+      multiResponseRatio: 0,
+      enableIndependentReview: true,
+      concurrency: 4,
+      reasoningEffort: "low",
+    });
+
+    const result = await processGenerationJob(db, parallelJob.id, masterKey);
+    expect(result).not.toBeNull();
+    expect(result!.status).toBe("COMPLETED");
+    expect(result!.validCount).toBe(4);
+    expect(result!.checkedCount).toBe(4);
+    expect(maxInFlight).toBeGreaterThanOrEqual(2);
+    expect(seenEfforts.every((e) => e === "low")).toBe(true);
+  });
+
+  it("auto-revises when blind reviewer agrees on answer key but flags explanation errors, plans exact SHORTFALL quotas, and runs aiFixHumanReviewQueue", async () => {
+    let compareCallCount = 0;
+
+    setCustomProviderFactory((provider: ProviderId): LlmProvider => ({
+      id: provider,
+      async testCredential() {
+        return { ok: true, message: "ok" };
+      },
+      async listModels() {
+        return [];
+      },
+      async testModel() {
+        return { ok: true, details: "ok" };
+      },
+      async generateStructured<T>(args: { schemaName: string; input: string }) {
+        if (args.schemaName === "saa_c03_draft_question") {
+          const base = buildValidDraft("D3", "3.2");
+          const isRevision = args.input.includes("Current Draft JSON to Revise");
+          return {
+            data: {
+              ...base,
+              stem: isRevision
+                ? `${base.stem} (Revised for exact AWS gp3 80,000 IOPS limit)`
+                : base.stem,
+            } as unknown as T,
+            usage: { inputTokens: 120, outputTokens: 110 },
+          };
+        }
+        if (args.schemaName === "independent_review_blind") {
+          return {
+            data: {
+              proposedCorrectOptionIds: ["opt-1"],
+              confidence: "high",
+              reasoningSummary: "Option 1 matches all constraints.",
+              ambiguityRisk: "low",
+            } as unknown as T,
+            usage: { inputTokens: 90, outputTokens: 30 },
+          };
+        }
+        compareCallCount += 1;
+        if (compareCallCount === 1) {
+          // First compare flags a factual nuance while agreeing on key
+          return {
+            data: {
+              agreement: false,
+              criticalErrors: ["gp3 supports up to 80,000 IOPS on Nitro, not 16,000."],
+              sourceConcerns: [],
+              ambiguityRisk: "low",
+              recommendation: "needs_human_review",
+              notes: "Keep opt-1 as the answer key; update the gp3 limit explanation.",
+            } as unknown as T,
+            usage: { inputTokens: 110, outputTokens: 45 },
+          };
+        }
+        // Second compare after auto-revision passes cleanly!
+        return {
+          data: {
+            agreement: true,
+            criticalErrors: [],
+            sourceConcerns: [],
+            ambiguityRisk: "low",
+            recommendation: "technically_checked",
+            notes: "Revised explanation is accurate and unambiguous.",
+          } as unknown as T,
+          usage: { inputTokens: 110, outputTokens: 35 },
+        };
+      },
+    }));
+
+    const reviseJob = await enqueueGenerationJob(db, {
+      idempotencyKey: "m4-auto-revise-pass",
+      count: 1,
+      domainId: "D3",
+      taskId: "3.2",
+      difficulty: "medium",
+      multiResponseRatio: 0,
+      enableIndependentReview: true,
+      autoReviseOnFeedback: true,
+      autoApproveChecked: true,
+    });
+
+    const reviseDone = await processGenerationJob(db, reviseJob.id, masterKey);
+    expect(reviseDone).not.toBeNull();
+    expect(reviseDone!.checkedCount).toBe(1);
+    expect(compareCallCount).toBe(2);
+
+    const revisedQ = await db.question.findUniqueOrThrow({
+      where: { id: reviseDone!.items[0]!.draftQuestionId! },
+      include: { versions: { orderBy: { version: "desc" } } },
+    });
+    expect(revisedQ.versions).toHaveLength(2);
+    expect(revisedQ.versions[0]!.version).toBe(2);
+    expect(revisedQ.versions[0]!.status).toBe("APPROVED");
+
+    // Verify SHORTFALL planner computes exact remaining quotas for 1 full 65q exam
+    const shortfallJob = await enqueueGenerationJob(db, {
+      idempotencyKey: "m4-shortfall-1-exam",
+      domainId: "SHORTFALL",
+      targetExamCount: 1,
+      count: 65,
+      enableIndependentReview: true,
+    });
+    expect(shortfallJob.requestedCount).toBeGreaterThan(0);
+    expect(shortfallJob.requestedCount).toBeLessThan(65);
+    await cancelGenerationJob(db, shortfallJob.id);
+
+    // Verify aiFixHumanReviewQueue revises & approves existing HUMAN_REVIEW drafts
+    const fixResult = await aiFixHumanReviewQueue(db, masterKey, {
+      concurrency: 3,
+      reasoningEffort: "medium",
+    });
+    expect(fixResult.processedCount).toBeGreaterThan(0);
+    expect(fixResult.approvedCount).toBeGreaterThan(0);
   });
 });

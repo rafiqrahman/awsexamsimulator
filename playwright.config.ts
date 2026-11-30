@@ -31,6 +31,7 @@ export default defineConfig({
       APP_DATA_DIR: "./.local-data",
       NODE_ENV: "development",
       MOCK_LLM_PROVIDERS: "true",
+      NEXT_DIST_DIR: ".next-e2e",
     },
   },
 });

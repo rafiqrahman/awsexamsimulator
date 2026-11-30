@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/server/db/client";
 import { assertSameOrigin, handleRouteError } from "@/server/http/errors";
 import {
+  clearGenerationJobs,
   enqueueGenerationJob,
   EnqueueGenerationJobSchema,
   listGenerationJobs,
@@ -33,7 +34,7 @@ export async function POST(request: Request) {
 
     if (runSync) {
       const completed = await processGenerationJob(prisma, job.id, masterKey);
-      return NextResponse.json(completed, {
+      return NextResponse.json(completed ?? job, {
         status: 201,
         headers: { "Cache-Control": "no-store" },
       });
@@ -41,14 +42,29 @@ export async function POST(request: Request) {
 
     // Fire-and-forget durable local worker (copy key slice so locking won't corrupt active run)
     const keyCopy = Buffer.from(masterKey);
-    void processGenerationJob(prisma, job.id, keyCopy).finally(() => {
-      keyCopy.fill(0);
-    });
+    void processGenerationJob(prisma, job.id, keyCopy)
+      .catch(() => {
+        // Error is already persisted on the job row by processGenerationJob
+      })
+      .finally(() => {
+        keyCopy.fill(0);
+      });
 
     return NextResponse.json(job, {
       status: 202,
       headers: { "Cache-Control": "no-store" },
     });
+  } catch (err) {
+    return handleRouteError(err);
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    assertSameOrigin(request);
+    requireAdminUnlocked(request);
+    const result = await clearGenerationJobs(prisma);
+    return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     return handleRouteError(err);
   }

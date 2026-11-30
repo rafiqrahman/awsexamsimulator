@@ -62,6 +62,7 @@ export interface LlmProvider {
     schema: Record<string, unknown>;
     timeoutMs: number;
     jobId?: string;
+    reasoningEffort?: "low" | "medium" | "high";
   }): Promise<{ data: T; usage: LlmUsage; requestId?: string }>;
 }
 

@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import {
   ProviderApiError,
   redactSecrets,
@@ -6,6 +6,17 @@ import {
   type LlmUsage,
   type ModelInfo,
 } from "@/server/ai/types";
+
+function mapThinkingLevel(effort: "low" | "medium" | "high"): ThinkingLevel {
+  switch (effort) {
+    case "low":
+      return ThinkingLevel.LOW;
+    case "medium":
+      return ThinkingLevel.MEDIUM;
+    case "high":
+      return ThinkingLevel.HIGH;
+  }
+}
 
 function mapGeminiError(err: unknown): ProviderApiError {
   const status =
@@ -191,18 +202,57 @@ export function createGeminiProvider(apiKey: string): LlmProvider {
       schemaName: string;
       schema: Record<string, unknown>;
       timeoutMs: number;
+      reasoningEffort?: "low" | "medium" | "high";
     }): Promise<{ data: T; usage: LlmUsage; requestId?: string }> {
       try {
-        const response = await ai.models.generateContent({
-          model: args.modelId,
-          contents: args.input,
-          config: {
-            systemInstruction: args.instructions,
-            responseMimeType: "application/json",
-            responseJsonSchema: args.schema,
-            abortSignal: AbortSignal.timeout(args.timeoutMs),
-          },
-        });
+        const baseConfig = {
+          systemInstruction: args.instructions,
+          responseMimeType: "application/json",
+          responseJsonSchema: args.schema,
+        };
+
+        let response;
+        if (args.reasoningEffort) {
+          try {
+            response = await ai.models.generateContent({
+              model: args.modelId,
+              contents: args.input,
+              config: {
+                ...baseConfig,
+                thinkingConfig: {
+                  thinkingLevel: mapThinkingLevel(args.reasoningEffort),
+                },
+                abortSignal: AbortSignal.timeout(args.timeoutMs),
+              },
+            });
+          } catch (err) {
+            const status =
+              (err as { status?: number; statusCode?: number })?.status ??
+              (err as { statusCode?: number })?.statusCode;
+            const msg = String(err instanceof Error ? err.message : err).toLowerCase();
+            if (status === 400 && (msg.includes("thinking") || msg.includes("budget"))) {
+              response = await ai.models.generateContent({
+                model: args.modelId,
+                contents: args.input,
+                config: {
+                  ...baseConfig,
+                  abortSignal: AbortSignal.timeout(args.timeoutMs),
+                },
+              });
+            } else {
+              throw err;
+            }
+          }
+        } else {
+          response = await ai.models.generateContent({
+            model: args.modelId,
+            contents: args.input,
+            config: {
+              ...baseConfig,
+              abortSignal: AbortSignal.timeout(args.timeoutMs),
+            },
+          });
+        }
 
         const rawText = response.text;
         if (!rawText) {

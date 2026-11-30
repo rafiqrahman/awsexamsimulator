@@ -54,6 +54,11 @@ export default async function AdminJobDetailPage({
             {job.failedCount} • Tokens: {job.totalInputTokens.toLocaleString()} in /{" "}
             {job.totalOutputTokens.toLocaleString()} out
           </p>
+          {job.errorMessage && (
+            <p className="mt-2 rounded border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+              {job.errorMessage}
+            </p>
+          )}
         </div>
 
         <Card>

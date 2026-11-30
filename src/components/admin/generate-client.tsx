@@ -2,8 +2,8 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { AlertTriangle, Cpu, Play, RefreshCw, ShieldAlert } from "lucide-react";
-import { DOMAIN_IDS, DOMAINS } from "@/lib/exam/blueprint";
+import { AlertTriangle, Cpu, Play, RefreshCw, ShieldAlert, Sparkles, Square, Trash2 } from "lucide-react";
+import { DOMAIN_IDS, DOMAINS, FULL_EXAM_QUOTAS } from "@/lib/exam/blueprint";
 import type { BankSummary } from "@/server/exam/service";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,9 @@ interface JobSummaryView {
   validCount: number;
   checkedCount: number;
   failedCount: number;
+  pendingCount?: number;
   cancelRequested: boolean;
+  errorMessage?: string | null;
   createdAt: string;
   finishedAt: string | null;
 }
@@ -51,11 +53,17 @@ export function GenerateQuestionsClient({
   const [difficulty, setDifficulty] = React.useState<"mixed" | "easy" | "medium" | "hard">(
     "mixed"
   );
+  const [concurrency, setConcurrency] = React.useState(5);
+  const [reasoningEffort, setReasoningEffort] = React.useState<"low" | "medium" | "high">("medium");
   const [enableReview, setEnableReview] = React.useState(true);
-  const [autoApproveChecked, setAutoApproveChecked] = React.useState(false);
+  const [autoApproveChecked, setAutoApproveChecked] = React.useState(true);
   const [liveBank, setLiveBank] = React.useState<BankSummary>(bank);
+  const [liveUsage, setLiveUsage] = React.useState<UsageView>(initialUsage);
   const [jobs, setJobs] = React.useState<JobSummaryView[]>(initialJobs);
+  const [trackedJobId, setTrackedJobId] = React.useState<string | null>(null);
+  const [trackedAutoApprove, setTrackedAutoApprove] = React.useState(true);
   const [busy, setBusy] = React.useState(false);
+  const [queueBusy, setQueueBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
 
@@ -65,27 +73,71 @@ export function GenerateQuestionsClient({
     Boolean(generatorRole?.provider && reviewerRole?.provider) &&
     generatorRole?.provider === reviewerRole?.provider;
 
-  async function refreshJobs() {
-    if (!vaultUnlocked) return;
-    const [jobsRes, dashRes] = await Promise.all([
-      fetch("/api/admin/generation/jobs"),
-      fetch("/api/dashboard"),
-    ]);
-    if (jobsRes.ok) {
-      const data = await jobsRes.json();
-      setJobs(data.jobs ?? []);
-    }
-    if (dashRes.ok) {
-      const dashData = await dashRes.json();
-      if (dashData.bank) setLiveBank(dashData.bank);
-    }
-  }
+  const hasActiveJobs = jobs.some((j) => j.status === "QUEUED" || j.status === "RUNNING");
+
+  const refreshJobs = React.useCallback(
+    async (override?: { trackedId?: string | null; trackedAuto?: boolean }) => {
+      if (!vaultUnlocked) return;
+      const activeTrackedId = override?.trackedId !== undefined ? override.trackedId : trackedJobId;
+      const activeTrackedAuto =
+        override?.trackedAuto !== undefined ? override.trackedAuto : trackedAutoApprove;
+
+      const [jobsRes, dashRes, usageRes] = await Promise.all([
+        fetch("/api/admin/generation/jobs", { cache: "no-store" }),
+        fetch("/api/dashboard", { cache: "no-store" }),
+        fetch("/api/admin/usage", { cache: "no-store" }),
+      ]);
+      if (jobsRes.ok) {
+        const data = await jobsRes.json();
+        const nextJobs: JobSummaryView[] = data.jobs ?? [];
+        setJobs(nextJobs);
+
+        if (activeTrackedId) {
+          const tracked = nextJobs.find((j) => j.id === activeTrackedId);
+          if (tracked) {
+            if (tracked.status === "QUEUED" || tracked.status === "RUNNING") {
+              setNotice(
+                `Batch job ${tracked.id} (${tracked.status}): ${tracked.validCount} / ${tracked.requestedCount} valid drafts created (${tracked.checkedCount} independently checked)...`
+              );
+            } else {
+              setNotice(
+                `Batch job ${tracked.id} (${tracked.status}): ${tracked.validCount} valid drafts created (${tracked.checkedCount} independently checked).` +
+                  (activeTrackedAuto
+                    ? " Items with 100% blind-reviewer agreement were auto-approved; any conflicts remain in Validation Queue."
+                    : " Review or bulk-approve checked items in Validation Queue.")
+              );
+              setTrackedJobId(null);
+            }
+          }
+        }
+      }
+      if (dashRes.ok) {
+        const dashData = await dashRes.json();
+        if (dashData.bank) setLiveBank(dashData.bank);
+      }
+      if (usageRes.ok) {
+        const usageData = await usageRes.json();
+        if (usageData.totals) setLiveUsage(usageData);
+      }
+    },
+    [vaultUnlocked, trackedJobId, trackedAutoApprove]
+  );
+
+  React.useEffect(() => {
+    if (!vaultUnlocked || (!hasActiveJobs && !trackedJobId)) return;
+    const timer = window.setInterval(() => {
+      void refreshJobs();
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [vaultUnlocked, hasActiveJobs, trackedJobId, refreshJobs]);
 
   async function handleStartBatch(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     setNotice(null);
+
+    const effectiveAutoApprove = enableReview && autoApproveChecked;
 
     try {
       const res = await fetch("/api/admin/generation/jobs", {
@@ -95,25 +147,136 @@ export function GenerateQuestionsClient({
           count,
           domainId,
           difficulty,
+          concurrency,
+          reasoningEffort,
           enableIndependentReview: enableReview,
-          autoApproveChecked: enableReview && autoApproveChecked,
-          runSync: count <= 5,
+          autoApproveChecked: effectiveAutoApprove,
+          autoReviseOnFeedback: enableReview,
+          runSync: false,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
         setError(data?.error?.message ?? "Failed to start generation batch.");
       } else {
+        setTrackedJobId(data.id);
+        setTrackedAutoApprove(effectiveAutoApprove);
         setNotice(
-          `Batch job ${data.id} (${data.status}): ${data.validCount} valid drafts created (${data.checkedCount} independently checked).` +
-            (enableReview && autoApproveChecked
-              ? " Items with 100% blind-reviewer agreement were auto-approved; any conflicts remain in Validation Queue."
-              : " Review or bulk-approve checked items in Validation Queue.")
+          `Batch job ${data.id} (${data.status}): ${data.validCount} / ${data.requestedCount} valid drafts created (${data.checkedCount} independently checked). Updating live...`
+        );
+        await refreshJobs({ trackedId: data.id, trackedAuto: effectiveAutoApprove });
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function shortfallForExams(examCount: number): number {
+    return DOMAIN_IDS.reduce((sum, d) => {
+      const needed = FULL_EXAM_QUOTAS[d].total * examCount;
+      const have = liveBank.productionApprovedByDomain[d];
+      return sum + Math.max(0, needed - have);
+    }, 0);
+  }
+
+  async function handleStartExamPack(targetExamCount: 1 | 5 | 10) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/admin/generation/jobs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          domainId: "SHORTFALL",
+          targetExamCount,
+          count: Math.min(700, Math.max(1, shortfallForExams(targetExamCount))),
+          difficulty: "mixed",
+          concurrency,
+          reasoningEffort,
+          enableIndependentReview: true,
+          autoApproveChecked: true,
+          autoReviseOnFeedback: true,
+          runSync: false,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data?.error?.message ?? "Failed to start exam bank build.");
+      } else {
+        setTrackedJobId(data.id);
+        setTrackedAutoApprove(true);
+        setNotice(
+          `Started ${targetExamCount}-Exam Bank Builder (${data.requestedCount} questions across missing domain quotas, ${concurrency} parallel workers, ${reasoningEffort} thinking, auto-revise & auto-approve ON). Updating live...`
+        );
+        await refreshJobs({ trackedId: data.id, trackedAuto: true });
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCancelJob(jobId: string) {
+    setQueueBusy(jobId);
+    setError(null);
+    try {
+      const res = await fetch(`/api/admin/generation/jobs/${jobId}/cancel`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data?.error?.message ?? "Failed to cancel job.");
+      } else {
+        setNotice(`Job ${jobId} marked ${data.status}.`);
+        await refreshJobs();
+      }
+    } finally {
+      setQueueBusy(null);
+    }
+  }
+
+  async function handleResumeJob(jobId: string) {
+    setQueueBusy(jobId);
+    setError(null);
+    try {
+      const res = await fetch(`/api/admin/generation/jobs/${jobId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ runSync: false }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data?.error?.message ?? "Failed to resume job.");
+      } else {
+        setTrackedJobId(jobId);
+        setNotice(`Resumed job ${jobId}. Updating live...`);
+        await refreshJobs();
+      }
+    } finally {
+      setQueueBusy(null);
+    }
+  }
+
+  async function handleClearQueue() {
+    setQueueBusy("clear");
+    setError(null);
+    try {
+      const res = await fetch("/api/admin/generation/jobs", {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data?.error?.message ?? "Failed to clear job queue.");
+      } else {
+        setTrackedJobId(null);
+        setJobs([]);
+        setNotice(
+          `Cleared ${data.deletedCount ?? 0} job(s) from the queue. Previously generated questions remain in your Question Bank.`
         );
         await refreshJobs();
       }
     } finally {
-      setBusy(false);
+      setQueueBusy(null);
     }
   }
 
@@ -123,9 +286,12 @@ export function GenerateQuestionsClient({
         <div>
           <h1 className="text-2xl font-bold tracking-tight">AI Draft Batch Generation</h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Generate original SAA-C03 draft questions outside exam mode, run blind independent
-            review, and send drafts to the Human Validation Queue.{" "}
-            <strong>No draft is ever auto-approved.</strong>
+            Generate original SAA-C03 draft questions outside exam mode and run blind independent
+            review.{" "}
+            <strong>
+              By default, drafts passing 100% blind-reviewer agreement auto-approve; any
+              disagreement always goes to the Human Validation Queue.
+            </strong>
           </p>
         </div>
         <div className="flex gap-2">
@@ -154,24 +320,67 @@ export function GenerateQuestionsClient({
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-base">
-            Current Approved Bank Deficits for 65-Question Full Exam
+            Current Approved Bank ({liveBank.productionApprovedTotal} total) — Full Exam Quotas
           </CardTitle>
+          <CardDescription>
+            1 Full Exam = 65 questions (D1: 19, D2: 17, D3: 16, D4: 13). 10 Unique Full Exams =
+            650 questions.
+          </CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-3 sm:grid-cols-4">
-          {DOMAIN_IDS.map((d) => (
-            <div
-              key={d}
-              className="rounded-md border border-slate-200 p-3 text-xs dark:border-slate-700"
-            >
-              <p className="font-semibold">
-                {d} — {DOMAINS[d].shortTitle}
-              </p>
-              <p className="mt-1 text-slate-600 dark:text-slate-400">
-                Approved: <strong>{liveBank.productionApprovedByDomain[d]}</strong> • Shortfall:{" "}
-                <strong>{liveBank.productionShortfallForFullExam[d]}</strong>
-              </p>
+        <CardContent className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-4">
+            {DOMAIN_IDS.map((d) => (
+              <div
+                key={d}
+                className="rounded-md border border-slate-200 p-3 text-xs dark:border-slate-700"
+              >
+                <p className="font-semibold">
+                  {d} — {DOMAINS[d].shortTitle}
+                </p>
+                <p className="mt-1 text-slate-600 dark:text-slate-400">
+                  Approved: <strong>{liveBank.productionApprovedByDomain[d]}</strong> • 1-Exam
+                  Shortfall: <strong>{liveBank.productionShortfallForFullExam[d]}</strong>
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <div className="rounded-lg border border-blue-200 bg-blue-50/60 p-4 dark:border-blue-900 dark:bg-blue-950/30">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <Sparkles className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                  One-Click Exam Bank Builder (Auto-Revise + Blind Review + Auto-Approve)
+                </p>
+                <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                  Fills exact missing domain quotas in parallel with Medium thinking and 1-pass
+                  reviewer-guided auto-revision. You can start sitting for Mock Exams as soon as
+                  the first 65 questions finish!
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {([1, 5, 10] as const).map((examTarget) => {
+                  const needed = shortfallForExams(examTarget);
+                  return (
+                    <Button
+                      key={examTarget}
+                      type="button"
+                      size="sm"
+                      variant={examTarget === 10 ? "primary" : "outline"}
+                      disabled={!vaultUnlocked || busy || needed === 0}
+                      data-testid={`build-exams-${examTarget}-btn`}
+                      onClick={() => void handleStartExamPack(examTarget)}
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      {needed === 0
+                        ? `${examTarget} Exam${examTarget > 1 ? "s" : ""} Ready ✓`
+                        : `Build ${examTarget} Exam${examTarget > 1 ? "s" : ""} (+${needed}q)`}
+                    </Button>
+                  );
+                })}
+              </div>
             </div>
-          ))}
+          </div>
         </CardContent>
       </Card>
 
@@ -220,6 +429,10 @@ export function GenerateQuestionsClient({
                 <option value={10}>10 items</option>
                 <option value={25}>25 items</option>
                 <option value={50}>50 items</option>
+                <option value={65}>65 items (1 Full Exam)</option>
+                <option value={130}>130 items (2 Full Exams)</option>
+                <option value={325}>325 items (5 Full Exams)</option>
+                <option value={650}>650 items (10 Full Exams)</option>
               </select>
             </label>
 
@@ -257,7 +470,38 @@ export function GenerateQuestionsClient({
               </select>
             </label>
 
-            <label className="flex items-center gap-2 self-end pb-2 text-xs font-medium">
+            <label className="space-y-1 text-xs">
+              <span className="font-medium">Parallel Workers</span>
+              <select
+                value={concurrency}
+                onChange={(e) => setConcurrency(Number(e.target.value))}
+                data-testid="gen-concurrency-select"
+                className="w-full rounded border border-slate-300 bg-white p-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+              >
+                <option value={1}>1 (serial)</option>
+                <option value={3}>3 parallel</option>
+                <option value={5}>5 parallel (fastest)</option>
+                <option value={8}>8 parallel (turbo)</option>
+              </select>
+            </label>
+
+            <label className="space-y-1 text-xs sm:col-span-2">
+              <span className="font-medium">Author Thinking Speed</span>
+              <select
+                value={reasoningEffort}
+                onChange={(e) =>
+                  setReasoningEffort(e.target.value as "low" | "medium" | "high")
+                }
+                data-testid="gen-reasoning-select"
+                className="w-full rounded border border-slate-300 bg-white p-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+              >
+                <option value="low">Fast (Low thinking — quickest)</option>
+                <option value="medium">Balanced (Medium thinking — recommended for accuracy)</option>
+                <option value="high">Deep (High thinking — slowest)</option>
+              </select>
+            </label>
+
+            <label className="flex items-center gap-2 self-end pb-2 text-xs font-medium sm:col-span-2">
               <input
                 type="checkbox"
                 checked={enableReview}
@@ -300,15 +544,15 @@ export function GenerateQuestionsClient({
                 data-testid="generate-batch-btn"
               >
                 <Play className="h-4 w-4" aria-hidden="true" />
-                {busy ? "Generating Drafts..." : "Generate Draft Batch"}
+                {busy ? "Starting Batch..." : "Generate Draft Batch"}
               </Button>
               <span className="text-xs text-slate-600 dark:text-slate-400">
-                Usage audit: {initialUsage.totals.calls} calls •{" "}
-                {initialUsage.totals.totalInputTokens.toLocaleString()} in /{" "}
-                {initialUsage.totals.totalOutputTokens.toLocaleString()} out tokens
-                {initialUsage.totals.hasUnknownPricing
+                Usage audit: {liveUsage.totals.calls} calls •{" "}
+                {liveUsage.totals.totalInputTokens.toLocaleString()} in /{" "}
+                {liveUsage.totals.totalOutputTokens.toLocaleString()} out tokens
+                {liveUsage.totals.hasUnknownPricing
                   ? " (pricing unavailable for some models — token usage only)"
-                  : ` (~$${initialUsage.totals.totalEstimatedCostUsd.toFixed(4)} est.)`}
+                  : ` (~$${liveUsage.totals.totalEstimatedCostUsd.toFixed(4)} est.)`}
               </span>
             </div>
           </form>
@@ -332,22 +576,49 @@ export function GenerateQuestionsClient({
 
       {/* Durable Jobs Table */}
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
+        <CardHeader className="flex flex-wrap flex-row items-center justify-between gap-3">
           <div>
-            <CardTitle className="text-base">Durable Generation Jobs ({jobs.length})</CardTitle>
+            <CardTitle className="text-base">
+              Durable Generation Jobs ({jobs.length})
+              {hasActiveJobs && (
+                <span className="ml-2 text-xs font-normal text-amber-600 dark:text-amber-400">
+                  • auto-refreshing
+                </span>
+              )}
+            </CardTitle>
             <CardDescription>
-              Persisted in SQLite; resumable after restart and cancellable between items.
+              Persisted in SQLite; resumable after restart and cancellable between items. Clearing
+              the queue preserves all already-generated questions.
             </CardDescription>
           </div>
-          <Button type="button" variant="outline" size="sm" onClick={() => void refreshJobs()}>
-            <RefreshCw className="h-4 w-4" />
-            Refresh
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!vaultUnlocked || queueBusy !== null}
+              onClick={() => void refreshJobs()}
+            >
+              <RefreshCw className="h-4 w-4" />
+              Refresh
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-testid="clear-jobs-queue-btn"
+              disabled={!vaultUnlocked || jobs.length === 0 || queueBusy !== null}
+              onClick={() => void handleClearQueue()}
+            >
+              <Trash2 className="h-4 w-4" />
+              {queueBusy === "clear" ? "Clearing..." : "Clear Queue"}
+            </Button>
+          </div>
         </CardHeader>
         <CardContent>
           {jobs.length === 0 ? (
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              No generation jobs run yet.
+              No generation jobs in queue.
             </p>
           ) : (
             <div className="overflow-x-auto">
@@ -359,40 +630,85 @@ export function GenerateQuestionsClient({
                     <th className="py-2 px-3 text-right">Valid / Requested</th>
                     <th className="py-2 px-3 text-right">Independently Checked</th>
                     <th className="py-2 px-3 text-right">Failed</th>
-                    <th className="py-2 pl-3 text-right">Details</th>
+                    <th className="py-2 pl-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {jobs.map((j) => (
-                    <tr key={j.id}>
-                      <td className="py-2.5 pr-3 text-xs">
-                        {j.createdAt.slice(0, 16).replace("T", " ")} UTC
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <Badge
-                          variant={
-                            j.status === "COMPLETED"
-                              ? "success"
-                              : j.status === "FAILED" || j.status === "CANCELLED"
-                                ? "danger"
-                                : "warning"
-                          }
-                        >
-                          {j.status}
-                        </Badge>
-                      </td>
-                      <td className="py-2.5 px-3 text-right">
-                        {j.validCount} / {j.requestedCount}
-                      </td>
-                      <td className="py-2.5 px-3 text-right">{j.checkedCount}</td>
-                      <td className="py-2.5 px-3 text-right">{j.failedCount}</td>
-                      <td className="py-2.5 pl-3 text-right">
-                        <Button asChild variant="outline" size="sm">
-                          <Link href={`/admin/jobs/${j.id}`}>Inspect</Link>
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
+                  {jobs.map((j) => {
+                    const canResume =
+                      vaultUnlocked &&
+                      (j.status === "PAUSED" ||
+                        j.status === "QUEUED" ||
+                        ((j.status === "PARTIAL" || j.status === "FAILED") &&
+                          (j.pendingCount ?? 0) > 0));
+                    const canCancel =
+                      vaultUnlocked &&
+                      (j.status === "QUEUED" || j.status === "RUNNING" || j.status === "PAUSED");
+
+                    return (
+                      <tr key={j.id}>
+                        <td className="py-2.5 pr-3 text-xs">
+                          <div>{j.createdAt.slice(0, 16).replace("T", " ")} UTC</div>
+                          {j.errorMessage && (
+                            <p className="mt-0.5 max-w-xs text-[11px] text-amber-700 dark:text-amber-400">
+                              {j.errorMessage}
+                            </p>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <Badge
+                            variant={
+                              j.status === "COMPLETED"
+                                ? "success"
+                                : j.status === "FAILED" || j.status === "CANCELLED"
+                                  ? "danger"
+                                  : "warning"
+                            }
+                          >
+                            {j.cancelRequested && j.status === "RUNNING"
+                              ? "CANCELLING"
+                              : j.status}
+                          </Badge>
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          {j.validCount} / {j.requestedCount}
+                        </td>
+                        <td className="py-2.5 px-3 text-right">{j.checkedCount}</td>
+                        <td className="py-2.5 px-3 text-right">{j.failedCount}</td>
+                        <td className="py-2.5 pl-3 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {canResume && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={queueBusy !== null}
+                                onClick={() => void handleResumeJob(j.id)}
+                              >
+                                <Play className="h-3.5 w-3.5" />
+                                Resume
+                              </Button>
+                            )}
+                            {canCancel && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={queueBusy !== null}
+                                onClick={() => void handleCancelJob(j.id)}
+                              >
+                                <Square className="h-3.5 w-3.5" />
+                                Cancel
+                              </Button>
+                            )}
+                            <Button asChild variant="outline" size="sm">
+                              <Link href={`/admin/jobs/${j.id}`}>Inspect</Link>
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { CheckCheck, CheckCircle2 } from "lucide-react";
+import { CheckCheck, CheckCircle2, Sparkles } from "lucide-react";
 import type { QuestionListItem } from "@/components/admin/questions-admin-client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,18 +10,52 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 
 export function ValidationQueueClient({
   initialItems,
+  vaultUnlocked = false,
 }: {
   initialItems: QuestionListItem[];
+  vaultUnlocked?: boolean;
 }) {
   const [items, setItems] = React.useState<QuestionListItem[]>(initialItems);
   const [busyId, setBusyId] = React.useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = React.useState(false);
+  const [aiFixBusy, setAiFixBusy] = React.useState(false);
   const [notice, setNotice] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
 
   const technicallyCheckedCount = items.filter(
     (i) => i.status === "TECHNICALLY_CHECKED"
   ).length;
+  const aiFixableCount = items.filter(
+    (i) => i.status === "HUMAN_REVIEW" || i.status === "TECHNICALLY_CHECKED"
+  ).length;
+
+  async function handleAiFixAll() {
+    setAiFixBusy(true);
+    setNotice(null);
+    setError(null);
+    try {
+      const res = await fetch("/api/admin/questions/ai-fix-review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ concurrency: 5, reasoningEffort: "medium" }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data?.error?.message ?? "AI Fix & Re-Verify failed.");
+      } else {
+        const approvedSet = new Set<string>(data.approvedQuestionIds ?? []);
+        setItems((prev) => prev.filter((item) => !approvedSet.has(item.questionId)));
+        setNotice(
+          `AI Fix & Re-Verify completed: ${data.approvedCount} question(s) revised, blind-verified, and approved into your exam bank.` +
+            (data.stillNeedsReviewCount > 0
+              ? ` (${data.stillNeedsReviewCount} still require manual inspection.)`
+              : "")
+        );
+      }
+    } finally {
+      setAiFixBusy(false);
+    }
+  }
 
   async function handleBulkApprove() {
     setBulkBusy(true);
@@ -90,10 +124,29 @@ export function ValidationQueueClient({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {aiFixableCount > 0 && (
+            <Button
+              type="button"
+              variant="primary"
+              disabled={!vaultUnlocked || aiFixBusy || bulkBusy}
+              onClick={() => void handleAiFixAll()}
+              data-testid="ai-fix-review-all-btn"
+              title={
+                vaultUnlocked
+                  ? "Use AI to apply reviewer feedback, re-run blind review, and auto-approve passing questions"
+                  : "Unlock Admin Vault in AI Keys first"
+              }
+            >
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              {aiFixBusy
+                ? "AI Fixing & Re-Verifying..."
+                : `AI Fix & Re-Verify All (${aiFixableCount})`}
+            </Button>
+          )}
           {technicallyCheckedCount > 0 && (
             <Button
               type="button"
-              disabled={bulkBusy}
+              disabled={bulkBusy || aiFixBusy}
               onClick={() => void handleBulkApprove()}
               data-testid="bulk-approve-checked-btn"
             >

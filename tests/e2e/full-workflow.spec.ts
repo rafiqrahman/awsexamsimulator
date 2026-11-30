@@ -70,9 +70,18 @@ test.describe("M2–M6 End-to-End Workflows (Study, Guided, Providers, Generatio
 
     // 4. Generate a 1-item draft batch via mocked cross-provider pipeline
     await page.goto("/admin/generate");
+    // Auto-approve on 100% blind review agreement is enabled by default
+    await expect(page.getByTestId("auto-approve-checked-toggle")).toBeChecked();
+    // Uncheck it here to explicitly exercise the manual Human Validation Queue gate in Step 5
+    await page.getByTestId("auto-approve-checked-toggle").uncheck();
     await page.getByTestId("gen-count-select").selectOption("1");
     await page.getByTestId("generate-batch-btn").click();
-    await expect(page.getByTestId("gen-job-notice")).toContainText("1 valid drafts created");
+    await expect(page.getByTestId("gen-job-notice")).toContainText("1 valid drafts created", {
+      timeout: 15000,
+    });
+    // Clear Queue button removes job history while preserving generated drafts
+    await page.getByTestId("clear-jobs-queue-btn").click();
+    await expect(page.getByTestId("gen-job-notice")).toContainText("Cleared 1 job(s)");
 
     // 5. Inspect in Validation Queue and approve manually through Human Gate
     await page.goto("/admin/validation");

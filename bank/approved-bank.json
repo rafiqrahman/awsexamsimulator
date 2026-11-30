@@ -2,8 +2,371 @@
   "schemaVersion": "1.0.0",
   "examCode": "SAA-C03",
   "guideRevision": "1.1",
-  "exportedAt": "2026-11-28T00:00:00.000Z",
+  "exportedAt": "2026-11-30T09:19:58.498Z",
   "approvedOnly": true,
   "includesSecrets": false,
-  "questions": []
+  "questions": [
+    {
+      "externalKey": "cmx2qebbe000vur8wa8njcle9",
+      "version": 1,
+      "status": "APPROVED",
+      "content": {
+        "examCode": "SAA-C03",
+        "guideRevision": "1.1",
+        "domainId": "D1",
+        "taskId": "1.1",
+        "topics": [
+          "1.1"
+        ],
+        "awsServices": [
+          "AWS Identity and Access Management (IAM)",
+          "Amazon EC2",
+          "Amazon S3",
+          "Amazon DynamoDB"
+        ],
+        "requirementTags": [
+          "least-privilege",
+          "temporary-credentials",
+          "ec2-instance-profile",
+          "credential-removal"
+        ],
+        "misconceptionTags": [
+          "hardcoded-access-keys",
+          "overly-permissive-iam-role",
+          "mfa-for-ec2-workloads"
+        ],
+        "difficulty": "easy",
+        "type": "multiple",
+        "stem": "A global fintech payments and compliance platform runs a settlement reconciliation application on Amazon EC2 instances. The application reads transaction logs from an Amazon S3 bucket and writes audit records to an Amazon DynamoDB table using hardcoded IAM user access keys stored in a local configuration file. Following a compliance review, a solutions architect must eliminate long-term credentials and enforce least-privilege access. Which TWO actions should the solutions architect take? (Select TWO.)",
+        "selectionCount": 2,
+        "options": [
+          {
+            "id": "opt-1",
+            "text": "Move the IAM user access keys to an encrypted Amazon S3 bucket and configure the EC2 instances to download them at boot time.",
+            "explanation": "This still relies on long-term IAM user access keys rather than temporary credentials and introduces unnecessary credential distribution risk."
+          },
+          {
+            "id": "opt-2",
+            "text": "Create an IAM role with a policy granting only the required Amazon S3 read and Amazon DynamoDB write permissions, and attach it to the EC2 instances using an instance profile.",
+            "explanation": "IAM roles for EC2 provide automatically rotated temporary security credentials through the instance metadata service and enforce least-privilege access."
+          },
+          {
+            "id": "opt-3",
+            "text": "Attach the AdministratorAccess AWS managed policy to an IAM role assigned to the EC2 instances to prevent permission errors during settlement peaks.",
+            "explanation": "Granting AdministratorAccess violates the least-privilege requirement by giving the instances full administrative control over the AWS account."
+          },
+          {
+            "id": "opt-4",
+            "text": "Remove the hardcoded access keys from the application configuration and delete the unused IAM user access keys.",
+            "explanation": "Deleting the static access keys after migrating to an IAM role ensures that long-term credentials are completely eliminated and cannot be misused."
+          },
+          {
+            "id": "opt-5",
+            "text": "Enable multi-factor authentication (MFA) on the IAM user account and continue using the existing access keys on the EC2 instances.",
+            "explanation": "Enabling MFA on an IAM user does not eliminate long-term static access keys and is not suitable for automated workloads running on EC2 instances."
+          }
+        ],
+        "correctOptionIds": [
+          "opt-2",
+          "opt-4"
+        ],
+        "winningRationale": "Workloads running on Amazon EC2 should use IAM roles attached via an instance profile to obtain temporary, automatically rotated credentials scoped to least-privilege permissions. Once the application uses the IAM role, removing the hardcoded keys and deleting the unused IAM user access keys fully eliminates long-term credentials.",
+        "decidingRule": "Use IAM roles with least-privilege policies for EC2 workloads instead of long-term IAM user access keys, and delete static credentials once replaced.",
+        "allowOptionShuffle": true
+      },
+      "evidences": [
+        {
+          "sourceTitle": "AWS Certified Solutions Architect - Associate (SAA-C03) Domain 1",
+          "url": "https://docs.aws.amazon.com/aws-certification/latest/solutions-architect-associate-03/solutions-architect-associate-03-domain1.html",
+          "relevantFact": "Task 1.1 covers designing secure access to AWS resources using IAM roles, temporary credentials, and least-privilege policies.",
+          "capturedAt": "2026-11-30T03:51:37.421Z",
+          "verifiedAt": null,
+          "verificationStatus": "unverified"
+        },
+        {
+          "sourceTitle": "Security best practices in IAM",
+          "url": "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html",
+          "relevantFact": "AWS recommends using temporary credentials via IAM roles for applications running on Amazon EC2 and applying least-privilege permissions instead of using long-term access keys.",
+          "capturedAt": "2026-11-30T03:51:37.422Z",
+          "verifiedAt": null,
+          "verificationStatus": "unverified"
+        }
+      ],
+      "approvedAt": "2026-11-30T03:51:48.211Z",
+      "lastVerifiedAt": "2026-11-30T03:51:48.211Z"
+    },
+    {
+      "externalKey": "cmx2q16jh002durogh30tcfyy",
+      "version": 1,
+      "status": "APPROVED",
+      "content": {
+        "examCode": "SAA-C03",
+        "guideRevision": "1.1",
+        "domainId": "D1",
+        "taskId": "1.2",
+        "topics": [
+          "1.2"
+        ],
+        "awsServices": [
+          "Amazon VPC",
+          "Amazon EC2",
+          "Amazon EC2 Auto Scaling",
+          "Amazon RDS"
+        ],
+        "requirementTags": [
+          "least-privilege-network-access",
+          "security-group-referencing",
+          "dynamic-scaling",
+          "minimal-operational-overhead"
+        ],
+        "misconceptionTags": [
+          "nacl-referencing-security-groups",
+          "overly-broad-subnet-cidr",
+          "manual-ip-allowlisting-with-autoscaling"
+        ],
+        "difficulty": "easy",
+        "type": "single",
+        "stem": "A travel booking company hosts a web application on Amazon EC2 instances in an Auto Scaling group across public subnets in an Amazon VPC. The web application EC2 instances use a dedicated security group, and other unrelated EC2 instances also run in the same public subnets. The web application connects to an Amazon RDS for PostgreSQL DB instance deployed in private subnets within the same VPC. A solutions architect must configure network access so that the RDS DB instance accepts traffic on TCP port 5432 only from the web application EC2 instances, with minimal ongoing operational overhead as the Auto Scaling group scales. Which solution meets these requirements?",
+        "selectionCount": 1,
+        "options": [
+          {
+            "id": "opt-1",
+            "text": "Add an inbound rule to the private subnets' network ACL to allow TCP port 5432 traffic with the web application EC2 instances' security group ID as the source.",
+            "explanation": "Incorrect. Network ACL rules only accept IP CIDR ranges as sources or destinations and cannot reference security group IDs. Therefore, this configuration is not supported in Amazon VPC."
+          },
+          {
+            "id": "opt-2",
+            "text": "Add an inbound rule to the RDS DB instance's security group to allow TCP port 5432 traffic with the web application EC2 instances' security group ID as the source.",
+            "explanation": "Correct. Security groups within the same VPC can reference another security group ID as the source in an inbound rule. This restricts port 5432 access exclusively to instances associated with the web application's dedicated security group and automatically adapts with zero manual updates as the Auto Scaling group launches or terminates EC2 instances."
+          },
+          {
+            "id": "opt-3",
+            "text": "Add an inbound rule to the RDS DB instance's security group to allow TCP port 5432 traffic from the CIDR blocks of the public subnets.",
+            "explanation": "Incorrect. Because other unrelated EC2 instances run in the same public subnets, allowing the entire public subnet CIDR blocks would permit those unrelated instances to connect to port 5432 on the RDS DB instance, violating the requirement to allow traffic only from the web application EC2 instances."
+          },
+          {
+            "id": "opt-4",
+            "text": "Add inbound rules to the RDS DB instance's security group to allow TCP port 5432 traffic from the individual private IP addresses of the running web application EC2 instances, and update the rules when scaling events occur.",
+            "explanation": "Incorrect. Managing individual IP addresses as the Auto Scaling group dynamically launches and terminates EC2 instances introduces significant ongoing operational overhead and risks connectivity gaps, violating the minimal operational overhead requirement."
+          }
+        ],
+        "correctOptionIds": [
+          "opt-2"
+        ],
+        "winningRationale": "Referencing the web application EC2 instances' dedicated security group ID as the source in the RDS DB instance's security group inbound rule enforces least-privilege network access at the instance level. Because security group membership is automatically applied to every EC2 instance launched by the Auto Scaling group, database access scales dynamically with no ongoing manual maintenance while excluding unrelated instances in the same public subnets.",
+        "decidingRule": "When restricting traffic between tiers within the same VPC—especially when source instances scale dynamically—reference the source tier's security group ID in the target tier's security group inbound rule instead of using subnet CIDRs, individual IP addresses, or network ACLs.",
+        "allowOptionShuffle": true
+      },
+      "evidences": [
+        {
+          "sourceTitle": "AWS Certified Solutions Architect - Associate (SAA-C03) Domain 1",
+          "url": "https://docs.aws.amazon.com/aws-certification/latest/solutions-architect-associate-03/solutions-architect-associate-03-domain1.html",
+          "relevantFact": "Task 1.2 covers designing secure workloads and applications, including VPC network security controls such as security groups and network ACLs.",
+          "capturedAt": "2026-11-30T03:41:24.703Z",
+          "verifiedAt": null,
+          "verificationStatus": "unverified"
+        },
+        {
+          "sourceTitle": "Control traffic to your AWS resources using security groups - Amazon VPC User Guide",
+          "url": "https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html",
+          "relevantFact": "A security group inbound rule can specify another security group ID in the same VPC as the source, allowing traffic from any resource associated with that referenced security group.",
+          "capturedAt": "2026-11-30T03:41:24.703Z",
+          "verifiedAt": null,
+          "verificationStatus": "unverified"
+        }
+      ],
+      "approvedAt": "2026-11-30T03:41:35.561Z",
+      "lastVerifiedAt": "2026-11-30T03:41:35.561Z"
+    },
+    {
+      "externalKey": "cmx2qee320014ur8wwikmarmr",
+      "version": 1,
+      "status": "APPROVED",
+      "content": {
+        "examCode": "SAA-C03",
+        "guideRevision": "1.1",
+        "domainId": "D2",
+        "taskId": "2.1",
+        "topics": [
+          "2.1"
+        ],
+        "awsServices": [
+          "Amazon S3",
+          "Amazon SQS",
+          "Amazon ECS",
+          "AWS Fargate",
+          "AWS Lambda",
+          "Amazon SNS",
+          "Amazon Kinesis Data Streams"
+        ],
+        "requirementTags": [
+          "decoupling",
+          "long-running-processing",
+          "burst-handling",
+          "auto-scaling",
+          "low-operational-overhead"
+        ],
+        "misconceptionTags": [
+          "lambda-max-timeout",
+          "sns-vs-sqs-buffering",
+          "s3-event-notification-destinations"
+        ],
+        "difficulty": "medium",
+        "type": "single",
+        "stem": "A healthcare diagnostics company receives medical imaging scans uploaded by clinics into an Amazon S3 bucket. Currently, an S3 event notification directly invokes an AWS Lambda function to anonymize and analyze each scan, which can take up to 25 minutes per image. During peak morning clinic hours, sudden upload bursts cause timeouts and failed processing jobs. Which architecture decouples the pipeline, supports the required processing duration, and scales automatically with minimal operational overhead?",
+        "selectionCount": 1,
+        "options": [
+          {
+            "id": "opt-1",
+            "text": "Configure S3 Event Notifications to send object-created events to an Amazon SQS queue. Run the image-processing workload on Amazon ECS with AWS Fargate, and configure Application Auto Scaling to scale tasks based on the SQS queue depth.",
+            "explanation": "Amazon SQS buffers sudden upload bursts to prevent lost jobs, while Amazon ECS on AWS Fargate supports long-running workloads beyond 15 minutes without managing underlying servers. Scaling ECS tasks based on SQS queue depth ensures automatic, demand-driven processing."
+          },
+          {
+            "id": "opt-2",
+            "text": "Configure S3 Event Notifications to send object-created events to an Amazon SQS queue. Increase the AWS Lambda function timeout to 30 minutes, and configure the SQS queue as an event source for the Lambda function.",
+            "explanation": "AWS Lambda has a maximum execution timeout of 15 minutes, so it cannot be configured to run for 30 minutes to support the 25-minute image-processing workload."
+          },
+          {
+            "id": "opt-3",
+            "text": "Configure S3 Event Notifications to publish object-created events to an Amazon SNS topic. Subscribe an Application Load Balancer backed by Amazon EC2 instances to the SNS topic to process the images synchronously.",
+            "explanation": "Amazon SNS pushes messages immediately rather than buffering them in a queue, which can overwhelm the backend during sudden upload bursts, and managing EC2 instances increases operational overhead compared to Fargate."
+          },
+          {
+            "id": "opt-4",
+            "text": "Configure S3 Event Notifications to send object-created events directly to an Amazon Kinesis Data Streams data stream. Provision an Amazon EC2 Auto Scaling group to poll the stream and process the images.",
+            "explanation": "Amazon S3 Event Notifications do not support Amazon Kinesis Data Streams as a direct destination without an intermediary like Amazon EventBridge, and managing EC2 instances adds unnecessary operational overhead."
+          }
+        ],
+        "correctOptionIds": [
+          "opt-1"
+        ],
+        "winningRationale": "Combining Amazon S3 Event Notifications with Amazon SQS decouples image ingestion from processing and reliably absorbs sudden upload bursts. Running the containerized workload on Amazon ECS with AWS Fargate eliminates the 15-minute AWS Lambda timeout limitation while minimizing server management overhead, and Application Auto Scaling adjusts capacity automatically based on queue depth.",
+        "decidingRule": "When a decoupled workload requires buffering unpredictable bursts, processing durations exceeding 15 minutes, and minimal operational overhead, pair Amazon SQS with serverless containers on Amazon ECS with AWS Fargate.",
+        "allowOptionShuffle": true
+      },
+      "evidences": [
+        {
+          "sourceTitle": "AWS Certified Solutions Architect - Associate (SAA-C03) Domain 2",
+          "url": "https://docs.aws.amazon.com/aws-certification/latest/solutions-architect-associate-03/solutions-architect-associate-03-domain2.html",
+          "relevantFact": "Domain 2 Task 2.1 covers designing scalable and loosely coupled architectures using queues, containers, and serverless compute.",
+          "capturedAt": "2026-11-30T03:51:41.009Z",
+          "verifiedAt": null,
+          "verificationStatus": "unverified"
+        },
+        {
+          "sourceTitle": "AWS Lambda quotas",
+          "url": "https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html",
+          "relevantFact": "The maximum execution timeout for an AWS Lambda function is 900 seconds (15 minutes).",
+          "capturedAt": "2026-11-30T03:51:41.009Z",
+          "verifiedAt": null,
+          "verificationStatus": "unverified"
+        },
+        {
+          "sourceTitle": "Amazon S3 Event Notifications",
+          "url": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/EventNotifications.html",
+          "relevantFact": "Amazon S3 Event Notifications support Amazon SNS topics, Amazon SQS queues, AWS Lambda functions, and Amazon EventBridge as destinations.",
+          "capturedAt": "2026-11-30T03:51:41.009Z",
+          "verifiedAt": null,
+          "verificationStatus": "unverified"
+        }
+      ],
+      "approvedAt": "2026-11-30T03:51:52.896Z",
+      "lastVerifiedAt": "2026-11-30T03:51:52.896Z"
+    },
+    {
+      "externalKey": "cmx2qhder003nur8w4vfpp2ci",
+      "version": 1,
+      "status": "APPROVED",
+      "content": {
+        "examCode": "SAA-C03",
+        "guideRevision": "1.1",
+        "domainId": "D2",
+        "taskId": "2.1",
+        "topics": [
+          "2.1"
+        ],
+        "awsServices": [
+          "Amazon EventBridge",
+          "Amazon SQS",
+          "Amazon ECS",
+          "Amazon SNS",
+          "Application Load Balancer",
+          "Amazon Kinesis Data Streams",
+          "AWS Lambda"
+        ],
+        "requirementTags": [
+          "loose-coupling",
+          "content-based-filtering",
+          "fan-out",
+          "burst-buffering",
+          "minimal-custom-code"
+        ],
+        "misconceptionTags": [
+          "sqs-as-pubsub",
+          "push-without-buffering",
+          "custom-lambda-router"
+        ],
+        "difficulty": "medium",
+        "type": "single",
+        "stem": "A radiology network operates a diagnostic imaging platform where hospital scanners submit structured JSON study events containing modality, priority, and status fields. Three independent downstream services must process these events: a compliance archiving service needs all events, a billing service needs only completed-study events, and an AI triage service on Amazon ECS needs only high-priority CT and MRI events. The AI triage service experiences sudden traffic spikes that can overwhelm its containers during peak hours. Which architecture meets these requirements with minimal custom routing code while preventing the AI triage service from dropping events?",
+        "selectionCount": 1,
+        "options": [
+          {
+            "id": "opt-1",
+            "text": "Send all study events to a single Amazon SQS standard queue. Configure the compliance archiving, billing, and AI triage services to poll the same queue and discard messages that do not match their criteria.",
+            "explanation": "Amazon SQS is a point-to-point queuing service rather than a pub/sub broadcast mechanism, so once one service consumes and deletes a message, the other downstream services will not receive it. Sharing a single queue across independent consumers violates the requirement that all three services independently process their subsets of events."
+          },
+          {
+            "id": "opt-2",
+            "text": "Publish the study events to an Amazon EventBridge custom event bus. Create EventBridge rules with event patterns to filter events for each downstream service, and configure an Amazon SQS queue as the target for the AI triage rule so the Amazon ECS tasks poll messages at their own pace.",
+            "explanation": "Amazon EventBridge natively supports content-based filtering on JSON event payloads using declarative event patterns, eliminating custom routing code while fanning out events to multiple independent targets. Routing the AI triage rule to an Amazon SQS queue decouples ingestion from processing and buffers traffic spikes so the Amazon ECS tasks do not drop events during peak load."
+          },
+          {
+            "id": "opt-3",
+            "text": "Publish the study events to an Amazon SNS topic with subscription filter policies. Configure the topic to push matching events directly to an HTTPS endpoint on the Application Load Balancer in front of the Amazon ECS AI triage service, and to separate endpoints for billing and archiving.",
+            "explanation": "Although Amazon SNS supports message filtering and fan-out, pushing events directly to an HTTPS endpoint on the Application Load Balancer does not buffer traffic spikes for the consumer. During sudden bursts, the overwhelmed Amazon ECS containers can reject requests and lose events once delivery retries are exhausted."
+          },
+          {
+            "id": "opt-4",
+            "text": "Ingest all study events into an Amazon Kinesis Data Streams stream with a single shard. Deploy an AWS Lambda function to read the stream, inspect each JSON payload, and synchronously invoke the REST APIs of the compliance, billing, and AI triage services.",
+            "explanation": "This design requires writing and maintaining custom routing code in AWS Lambda, violating the minimal custom routing code requirement. In addition, synchronously invoking the AI triage REST API tightly couples ingestion to consumer capacity and risks dropped or blocked events during traffic spikes."
+          }
+        ],
+        "correctOptionIds": [
+          "opt-2"
+        ],
+        "winningRationale": "Amazon EventBridge provides managed, declarative content-based routing on JSON payloads to fan out events to multiple independent consumers without custom routing code, and pairing the AI triage rule with an Amazon SQS queue provides durable pull-based buffering that protects Amazon ECS containers from traffic spikes.",
+        "decidingRule": "When multiple independent consumers need content-based filtering with minimal custom code and one consumer requires spike protection, combine Amazon EventBridge event-pattern rules with an Amazon SQS queue in front of the burst-sensitive service.",
+        "allowOptionShuffle": true
+      },
+      "evidences": [
+        {
+          "sourceTitle": "AWS Certified Solutions Architect - Associate (SAA-C03) Domain 2 Reference",
+          "url": "https://docs.aws.amazon.com/aws-certification/latest/solutions-architect-associate-03/solutions-architect-associate-03-domain2.html",
+          "relevantFact": "Domain 2 Task 2.1 covers designing scalable and loosely coupled architectures using queues, pub/sub messaging, event buses, and decoupled microservices.",
+          "capturedAt": "2026-11-30T03:54:00.102Z",
+          "verifiedAt": null,
+          "verificationStatus": "unverified"
+        },
+        {
+          "sourceTitle": "Amazon EventBridge Event Patterns",
+          "url": "https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-event-patterns.html",
+          "relevantFact": "Amazon EventBridge rules use JSON event patterns to filter events by payload fields and route matching events to multiple independent targets, including Amazon SQS queues, without custom routing code.",
+          "capturedAt": "2026-11-30T03:54:00.103Z",
+          "verifiedAt": null,
+          "verificationStatus": "unverified"
+        },
+        {
+          "sourceTitle": "Amazon SQS Developer Guide",
+          "url": "https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/welcome.html",
+          "relevantFact": "Amazon SQS decouples message producers from consumers by storing messages durably in a queue so downstream services such as Amazon ECS tasks can poll and process messages at their own pace during traffic spikes.",
+          "capturedAt": "2026-11-30T03:54:00.103Z",
+          "verifiedAt": null,
+          "verificationStatus": "unverified"
+        }
+      ],
+      "approvedAt": "2026-11-30T03:54:10.554Z",
+      "lastVerifiedAt": "2026-11-30T03:54:10.554Z"
+    }
+  ]
 }

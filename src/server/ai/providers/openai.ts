@@ -197,24 +197,49 @@ export function createOpenAiProvider(apiKey: string): LlmProvider {
       schemaName: string;
       schema: Record<string, unknown>;
       timeoutMs: number;
+      reasoningEffort?: "low" | "medium" | "high";
     }): Promise<{ data: T; usage: LlmUsage; requestId?: string }> {
       try {
-        const response = await client.responses.create(
-          {
-            model: args.modelId,
-            instructions: args.instructions,
-            input: args.input,
-            text: {
-              format: {
-                type: "json_schema",
-                name: args.schemaName,
-                strict: true,
-                schema: args.schema,
-              },
+        const baseRequest = {
+          model: args.modelId,
+          instructions: args.instructions,
+          input: args.input,
+          text: {
+            format: {
+              type: "json_schema" as const,
+              name: args.schemaName,
+              strict: true,
+              schema: args.schema,
             },
           },
-          { timeout: args.timeoutMs }
-        );
+        };
+
+        let response;
+        if (args.reasoningEffort) {
+          try {
+            response = await client.responses.create(
+              {
+                ...baseRequest,
+                reasoning: { effort: args.reasoningEffort },
+              },
+              { timeout: args.timeoutMs }
+            );
+          } catch (err) {
+            const status = (err as { status?: number })?.status;
+            const msg = String(err instanceof Error ? err.message : err).toLowerCase();
+            if (status === 400 && msg.includes("reasoning")) {
+              response = await client.responses.create(baseRequest, {
+                timeout: args.timeoutMs,
+              });
+            } else {
+              throw err;
+            }
+          }
+        } else {
+          response = await client.responses.create(baseRequest, {
+            timeout: args.timeoutMs,
+          });
+        }
 
         const rawText = response.output_text;
         if (!rawText) {
