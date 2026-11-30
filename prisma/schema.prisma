@@ -1,0 +1,435 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model AppConfig {
+  id                  String   @id @default("default")
+  examCode            String   @default("SAA-C03")
+  guideRevision       String   @default("1.1")
+  schemaVersion       String   @default("1.0.0")
+  firstRunCompleted   Boolean  @default(false)
+  preferencesJson     String   @default("{}")
+  targetExamDate      DateTime?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}
+
+model AwsExamBlueprint {
+  id            String           @id @default(cuid())
+  examCode      String
+  guideRevision String
+  publishedAt   String
+  retrievedAt   DateTime         @default(now())
+  guideUrl      String
+  weightsJson   String
+  active        Boolean          @default(true)
+  tasks         ExamDomainTask[]
+  createdAt     DateTime         @default(now())
+
+  @@unique([examCode, guideRevision])
+}
+
+model ExamDomainTask {
+  id           String           @id @default(cuid())
+  blueprintId  String
+  blueprint    AwsExamBlueprint @relation(fields: [blueprintId], references: [id], onDelete: Cascade)
+  domainId     String
+  domainTitle  String
+  domainWeight Int
+  taskId       String
+  taskTitle    String
+  description  String
+  sourceUrl    String
+
+  @@unique([blueprintId, taskId])
+  @@index([domainId, taskId])
+}
+
+model SourceDocument {
+  id             String             @id @default(cuid())
+  url            String             @unique
+  title          String
+  publisher      String             @default("AWS")
+  service        String?
+  contentHash    String?
+  snapshotText   String?
+  licensingNotes String?
+  retrievedAt    DateTime           @default(now())
+  checkedAt      DateTime?
+  evidences      QuestionEvidence[]
+}
+
+model Question {
+  id              String            @id @default(cuid())
+  externalKey     String?           @unique
+  latestVersionId String?
+  isTestFixture   Boolean           @default(false)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  versions        QuestionVersion[]
+  issues          QuestionIssue[]
+
+  @@index([isTestFixture])
+}
+
+model QuestionVersion {
+  id                    String             @id @default(cuid())
+  questionId            String
+  question              Question           @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  version               Int
+  examCode              String             @default("SAA-C03")
+  guideRevision         String             @default("1.1")
+  domainId              String             // D1 | D2 | D3 | D4
+  taskId                String             // e.g. 1.1 .. 4.4
+  topicsJson            String             @default("[]")
+  awsServicesJson       String             @default("[]")
+  requirementTagsJson   String             @default("[]")
+  misconceptionTagsJson String             @default("[]")
+  difficulty            String             // easy | medium | hard
+  type                  String             // single | multiple
+  stem                  String
+  selectionCount        Int                @default(1)
+  optionsJson           String             // JSON AnswerOption[] (contains explanations — NEVER sent to active exam GET)
+  correctOptionIdsJson  String             // JSON string[] (NEVER sent to active exam GET)
+  winningRationale      String             // NEVER sent to active exam GET
+  decidingRule          String             // NEVER sent to active exam GET
+  authoredByJson        String             @default("{\"kind\":\"human\"}")
+  promptVersion         String?
+  status                String             @default("DRAFT")
+  // DRAFT | SCHEMA_VALID | TECHNICALLY_CHECKED | HUMAN_REVIEW | APPROVED | REJECTED | SUSPENDED | QUARANTINED | DEPRECATED
+  isTestFixture         Boolean            @default(false)
+  allowOptionShuffle    Boolean            @default(true)
+  contentHash           String
+  createdAt             DateTime           @default(now())
+  reviewedAt            DateTime?
+  approvedAt            DateTime?
+  lastVerifiedAt        DateTime?
+  evidences             QuestionEvidence[]
+  reviews               QuestionReview[]
+  examItems             ExamSessionItem[]
+  studyAttempts         StudyAttempt[]
+
+  @@unique([questionId, version])
+  @@index([status, domainId, taskId, difficulty])
+  @@index([status, isTestFixture, domainId])
+  @@index([contentHash])
+}
+
+model QuestionEvidence {
+  id                 String          @id @default(cuid())
+  questionVersionId  String
+  questionVersion    QuestionVersion @relation(fields: [questionVersionId], references: [id], onDelete: Cascade)
+  sourceDocumentId   String?
+  sourceDocument     SourceDocument? @relation(fields: [sourceDocumentId], references: [id], onDelete: SetNull)
+  sourceTitle        String
+  url                String
+  relevantFact       String
+  capturedAt         DateTime        @default(now())
+  verifiedAt         DateTime?
+  verificationStatus String          @default("unverified")
+  // unverified | reachable | content_checked | failed
+
+  @@index([questionVersionId])
+}
+
+model QuestionReview {
+  id                String          @id @default(cuid())
+  questionVersionId String
+  questionVersion   QuestionVersion @relation(fields: [questionVersionId], references: [id], onDelete: Cascade)
+  reviewerKind      String          // human | ai
+  reviewerProvider  String?
+  reviewerModel     String?
+  rubricResultsJson String          @default("{}")
+  discrepanciesJson String          @default("[]")
+  decision          String          // approved | rejected | needs_changes | escalated
+  notes             String?
+  createdAt         DateTime        @default(now())
+
+  @@index([questionVersionId])
+}
+
+model QuestionIssue {
+  id         String    @id @default(cuid())
+  questionId String
+  question   Question  @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  category   String    // ambiguity | outdated | citation_error | typo | other
+  details    String
+  status     String    @default("open") // open | resolved | dismissed
+  resolution String?
+  createdAt  DateTime  @default(now())
+  resolvedAt DateTime?
+
+  @@index([questionId, status])
+}
+
+model ExamSession {
+  id                    String            @id @default(cuid())
+  mode                  String            // strict_full | practice_30 | practice_15 | targeted
+  examCode              String            @default("SAA-C03")
+  guideRevision         String            @default("1.1")
+  blueprintSnapshotJson String
+  seed                  String
+  status                String            @default("READY")
+  // CREATED | READY | IN_PROGRESS | SUBMITTED | TIMED_OUT | ABORTED
+  useTestFixtures       Boolean           @default(false)
+  totalQuestions        Int
+  scoredCount           Int
+  pilotCount            Int
+  durationMinutes       Int
+  startedAt             DateTime?
+  deadlineAt            DateTime?
+  submittedAt           DateTime?
+  timeUsedSeconds       Int?
+  scoringPolicyJson     String
+  configJson            String            @default("{}")
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+  items                 ExamSessionItem[]
+  answers               ExamAnswer[]
+  events                ExamEvent[]
+  result                ExamResult?
+
+  @@index([status, deadlineAt])
+  @@index([createdAt])
+}
+
+model ExamSessionItem {
+  id                    String          @id @default(cuid())
+  sessionId             String
+  session               ExamSession     @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  position              Int             // 1-based display position
+  questionVersionId     String
+  questionVersion       QuestionVersion @relation(fields: [questionVersionId], references: [id], onDelete: Restrict)
+  shuffledOptionIdsJson String          // JSON string[] of stable option IDs in display order
+  isPilot               Boolean         @default(false) // NEVER exposed before session closure
+  isCorrect             Boolean?        // Populated only on finalization
+  gradedAt              DateTime?
+  answer                ExamAnswer?
+
+  @@unique([sessionId, position])
+  @@unique([sessionId, questionVersionId])
+  @@index([sessionId])
+}
+
+model ExamAnswer {
+  id                    String          @id @default(cuid())
+  sessionId             String
+  session               ExamSession     @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  sessionItemId         String          @unique
+  sessionItem           ExamSessionItem @relation(fields: [sessionItemId], references: [id], onDelete: Cascade)
+  selectedOptionIdsJson String          @default("[]")
+  isFlagged             Boolean         @default(false)
+  changedAt             DateTime        @default(now())
+  flaggedAt             DateTime?
+  answerRevision        Int             @default(0)
+  timeSpentSeconds      Int             @default(0)
+
+  @@unique([sessionId, sessionItemId])
+  @@index([sessionId])
+}
+
+model ExamEvent {
+  id          String      @id @default(cuid())
+  sessionId   String
+  session     ExamSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  eventType   String      // created | started | answer_saved | flagged | timeout | submitted | resumed
+  payloadJson String      @default("{}")
+  createdAt   DateTime    @default(now())
+
+  @@index([sessionId, createdAt])
+}
+
+model ExamResult {
+  id                     String      @id @default(cuid())
+  sessionId              String      @unique
+  session                ExamSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  rawCorrectAll          Int
+  rawTotalAll            Int
+  rawPercentAll          Float
+  simulatedScoredCorrect Int
+  simulatedScoredTotal   Int
+  simulatedScoredPercent Float
+  timeUsedSeconds        Int
+  timeRemainingSeconds   Int
+  avgSecondsPerQuestion  Float
+  flaggedCount           Int
+  unansweredCount        Int
+  domainBreakdownJson    String
+  taskBreakdownJson      String
+  typeBreakdownJson      String
+  readinessStatus        String      // emerging | developing | consistent | insufficient_data
+  readinessNotes         String
+  gradingEngineVersion   String      @default("1.0.0")
+  computedAt             DateTime    @default(now())
+}
+
+model StudyAttempt {
+  id                    String          @id @default(cuid())
+  questionVersionId     String
+  questionVersion       QuestionVersion @relation(fields: [questionVersionId], references: [id], onDelete: Restrict)
+  selectedOptionIdsJson String
+  isCorrect             Boolean
+  confidence            Int?
+  timeSpentSeconds      Int             @default(0)
+  reasoningStageJson    String?
+  createdAt             DateTime        @default(now())
+
+  @@index([questionVersionId, createdAt])
+}
+
+model VaultConfig {
+  id                     String   @id @default("default")
+  kdf                    String   @default("scrypt")
+  kdfParamsJson          String
+  saltHex                String
+  verifierCiphertextJson String
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+}
+
+model ProviderCredential {
+  id                   String    @id @default(cuid())
+  provider             String    @unique // openai | gemini
+  encryptedPayloadJson String
+  keySuffix            String
+  status               String    @default("saved") // saved | connected | invalid | rate_limited | unreachable
+  lastTestedAt         DateTime?
+  lastErrorCode        String?
+  lastErrorMessage     String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+}
+
+model ProviderModelCache {
+  id                   String    @id @default(cuid())
+  provider             String    // openai | gemini
+  modelId              String
+  displayName          String
+  description          String?
+  support              String    @default("listed") // verified | listed | unknown | unsupported
+  supportedMethodsJson String    @default("[]")
+  inputTokenLimit      Int?
+  outputTokenLimit     Int?
+  metadataJson         String    @default("{}")
+  retrievedAt          DateTime  @default(now())
+  testedAt             DateTime?
+  testedOk             Boolean?
+  testedDetails        String?
+  isStale              Boolean   @default(false)
+
+  @@unique([provider, modelId])
+  @@index([provider, support])
+}
+
+model RoleModelAssignment {
+  id             String   @id @default(cuid())
+  role           String   @unique // generator | reviewer | tutor | repair
+  provider       String   // openai | gemini
+  modelId        String
+  parametersJson String   @default("{}")
+  updatedAt      DateTime @updatedAt
+}
+
+model ModelPriceCatalog {
+  id                  String   @id @default(cuid())
+  provider            String
+  modelId             String
+  inputPerMillionUsd  Float
+  outputPerMillionUsd Float
+  sourceUrl           String?
+  fetchedAt           DateTime @default(now())
+  isEstimate          Boolean  @default(true)
+  notes               String?
+
+  @@unique([provider, modelId])
+}
+
+model GenerationJob {
+  id              String              @id @default(cuid())
+  idempotencyKey  String              @unique
+  configJson      String
+  status          String              @default("QUEUED")
+  // QUEUED | RUNNING | PAUSED | COMPLETED | PARTIAL | FAILED | CANCELLED
+  requestedCount  Int
+  generatedCount  Int                 @default(0)
+  validCount      Int                 @default(0)
+  checkedCount    Int                 @default(0)
+  failedCount     Int                 @default(0)
+  attempts        Int                 @default(0)
+  maxRetries      Int                 @default(3)
+  leaseUntil      DateTime?
+  cancelRequested Boolean             @default(false)
+  errorMessage    String?
+  createdAt       DateTime            @default(now())
+  startedAt       DateTime?
+  finishedAt      DateTime?
+  items           GenerationJobItem[]
+  audits          LlmCallAudit[]
+
+  @@index([status, leaseUntil])
+}
+
+model GenerationJobItem {
+  id                  String        @id @default(cuid())
+  jobId               String
+  job                 GenerationJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  itemIndex           Int
+  domainId            String
+  taskId              String
+  difficulty          String
+  questionType        String
+  status              String        @default("PENDING")
+  // PENDING | GENERATED | VALID | CHECKED | FAILED | CANCELLED
+  sanitizedResultJson String?
+  errorCode           String?
+  errorMessage        String?
+  draftQuestionId     String?
+  attempts            Int           @default(0)
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  @@unique([jobId, itemIndex])
+  @@index([jobId, status])
+}
+
+model LlmCallAudit {
+  id                String         @id @default(cuid())
+  jobId             String?
+  job               GenerationJob? @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  provider          String
+  modelId           String
+  stage             String         // test | generate | review_blind | review_compare | repair | tutor
+  inputTokens       Int?
+  outputTokens      Int?
+  cachedInputTokens Int?
+  estimatedCostUsd  Float?
+  pricingAvailable  Boolean        @default(false)
+  status            String         // ok | error
+  errorCode         String?
+  elapsedMs         Int
+  requestId         String?
+  createdAt         DateTime       @default(now())
+
+  @@index([provider, modelId, createdAt])
+  @@index([jobId])
+}
+
+model LearningMastery {
+  id                  String    @id @default(cuid())
+  key                 String    @unique // domain:D1 | task:1.1 | misconception:...
+  kind                String    // domain | task | misconception
+  attempts            Int       @default(0)
+  correct             Int       @default(0)
+  firstAttemptTotal   Int       @default(0)
+  firstAttemptCorrect Int       @default(0)
+  lastAttemptAt       DateTime?
+  updatedAt           DateTime  @updatedAt
+
+  @@index([kind])
+}
+
